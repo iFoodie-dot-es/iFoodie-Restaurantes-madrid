@@ -3,6 +3,7 @@ import json
 import os
 import time
 from datetime import datetime, timezone
+from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
 
 import requests
@@ -30,6 +31,27 @@ BARRIOS = {
     "Conde de Orgaz": "Conde de Orgaz, Madrid",
     "Hortaleza": "Hortaleza, Madrid",
     "Ibiza (Retiro)": "Ibiza, Retiro, Madrid",
+}
+
+# Punto central aproximado (lat, lng) y radio en metros de cada zona.
+# Se usa para asignar barrio a los restaurantes que no lo tienen.
+# Ajusta estos números si ves restaurantes en el barrio equivocado.
+BARRIOS_GEO = {
+    "Salamanca": (40.4300, -3.6780, 1300),
+    "Chamberí": (40.4340, -3.7030, 1100),
+    "Malasaña": (40.4265, -3.7040, 500),
+    "Chueca": (40.4225, -3.6975, 450),
+    "La Latina": (40.4110, -3.7090, 550),
+    "Centro / Sol": (40.4170, -3.7035, 500),
+    "Lavapiés": (40.4090, -3.7010, 550),
+    "Retiro": (40.4150, -3.6800, 1000),
+    "Chamartín": (40.4590, -3.6780, 1600),
+    "Tetuán": (40.4600, -3.6990, 1200),
+    "Argüelles": (40.4310, -3.7145, 700),
+    "Moncloa": (40.4350, -3.7190, 800),
+    "Conde de Orgaz": (40.4720, -3.6290, 1200),
+    "Hortaleza": (40.4730, -3.6450, 2000),
+    "Ibiza (Retiro)": (40.4205, -3.6700, 600),
 }
 
 COCINAS = {
@@ -79,6 +101,24 @@ PRECIO = {
     "PRICE_LEVEL_EXPENSIVE": 3,
     "PRICE_LEVEL_VERY_EXPENSIVE": 4,
 }
+
+
+def distancia_m(lat1, lng1, lat2, lng2):
+    r = 6371000
+    p1, p2 = radians(lat1), radians(lat2)
+    dp = p2 - p1
+    dl = radians(lng2 - lng1)
+    a = sin(dp / 2) ** 2 + cos(p1) * cos(p2) * sin(dl / 2) ** 2
+    return 2 * r * asin(sqrt(a))
+
+
+def asignar_barrio(lat, lng):
+    mejor, mejor_ratio = None, None
+    for nombre, (blat, blng, radio) in BARRIOS_GEO.items():
+        ratio = distancia_m(lat, lng, blat, blng) / radio
+        if ratio <= 1 and (mejor_ratio is None or ratio < mejor_ratio):
+            mejor, mejor_ratio = nombre, ratio
+    return mejor
 
 
 def construir(p):
@@ -215,6 +255,17 @@ def main():
     for pid, dist in distinciones.items():
         if pid in lugares:
             lugares[pid].update(dist)
+
+    # Asignar barrio por coordenadas a los que no tienen
+    asignados = 0
+    for d in lugares.values():
+        if d["barrios"] or d["lat"] is None or d["lng"] is None:
+            continue
+        b = asignar_barrio(d["lat"], d["lng"])
+        if b:
+            d["barrios"].append(b)
+            asignados += 1
+    print(f"Barrios asignados por coordenadas: {asignados}")
 
     salida = {
         "generado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
