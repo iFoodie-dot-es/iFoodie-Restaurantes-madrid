@@ -37,10 +37,10 @@
   <label>Distinción
     <select id="fDist">
       <option value="">Todas</option>
-      <option value="michelin">Guía Michelin (cualquiera)</option>
-      <option value="estrella">Con estrella Michelin</option>
-      <option value="bib">Bib Gourmand</option>
-      <option value="verde">Estrella Verde</option>
+      <option value="estrella">Michelin: con estrellas</option>
+      <option value="bib">Michelin: Bib Gourmand</option>
+      <option value="guia">Michelin: en la guía (todos)</option>
+      <option value="verde">Michelin: Estrella Verde</option>
       <option value="repsol">Sol Repsol</option>
     </select>
   </label>
@@ -82,7 +82,7 @@
   </table>
 </div>
 
-<footer>Datos: Google Maps, Guía Michelin y Guía Repsol. Actualización semanal automática; las distinciones se revisan una vez al año.</footer>
+<footer>Datos: Google Maps, Guía Michelin y Guía Repsol. Actualización semanal automática; las distinciones se revisan una vez al año. El barrio de algunos locales se asigna de forma aproximada por su ubicación.</footer>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
@@ -119,12 +119,18 @@ function insignias(d) {
 
 function pasaDist(d, v) {
   if (!v) return true;
-  if (v === "michelin") return !!d.michelin;
   if (v === "estrella") return d.estrellas > 0;
   if (v === "bib") return (d.michelin || "").toLowerCase().includes("bib");
+  if (v === "guia") return !!d.michelin;
   if (v === "verde") return d.verde;
   if (v === "repsol") return d.repsol > 0;
   return true;
+}
+
+function pasaBarrio(d, b) {
+  if (!b) return true;
+  if (b === "__otros") return d.barrios.length === 0;
+  return d.barrios.includes(b);
 }
 
 function rellenar(sel, items, todos) {
@@ -145,7 +151,7 @@ function filtrar() {
   $("vRes").textContent = res;
 
   let r = datos.filter(d =>
-    (!b || d.barrios.includes(b)) &&
+    pasaBarrio(d, b) &&
     (!c || d.cocinas.includes(c)) &&
     (!p || d.precio === parseInt(p)) &&
     pasaDist(d, dist) &&
@@ -212,6 +218,7 @@ fetch("data/restaurantes.json")
   .then(j => {
     datos = j.lugares;
     rellenar($("fBarrio"), j.barrios, "Todos");
+    $("fBarrio").insertAdjacentHTML("beforeend", '<option value="__otros">Otras zonas / sin barrio</option>');
     rellenar($("fCocina"), j.cocinas, "Todas");
     $("actualizado").textContent = "Actualizado: " + new Date(j.generado).toLocaleDateString("es-ES");
     filtrar();
