@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Restaurantes de Madrid</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; color: #1c1c1e; background: #fafafa; }
+  header { padding: 14px 16px 6px; }
+  h1 { margin: 0; font-size: 20px; }
+  .sub { font-size: 12px; color: #666; margin-top: 2px; }
+  .filtros { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; padding: 8px 16px; }
+  .filtros label { font-size: 12px; color: #555; display: flex; flex-direction: column; gap: 3px; }
+  select, input[type=text], input[type=range] { padding: 7px; font-size: 14px; border: 1px solid #ccc; border-radius: 8px; background: #fff; }
+  #contador { padding: 4px 16px; font-size: 13px; color: #444; }
+  #mapa { height: 380px; margin: 8px 16px; border-radius: 12px; border: 1px solid #ddd; }
+  .tabla-wrap { overflow-x: auto; margin: 8px 16px 16px; border: 1px solid #ddd; border-radius: 12px; background: #fff; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #eee; white-space: nowrap; }
+  th { cursor: pointer; background: #f3f3f5; position: sticky; top: 0; }
+  td.wrap { white-space: normal; min-width: 140px; }
+  a { color: #0a63d1; text-decoration: none; }
+  footer { font-size: 11px; color: #777; padding: 0 16px 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🍽️ Restaurantes de Madrid</h1>
+  <div class="sub" id="actualizado"></div>
+</header>
+
+<div class="filtros">
+  <label>Barrio <select id="fBarrio"></select></label>
+  <label>Cocina <select id="fCocina"></select></label>
+  <label>Distinción
+    <select id="fDist">
+      <option value="">Todas</option>
+      <option value="michelin">Guía Michelin (cualquiera)</option>
+      <option value="estrella">Con estrella Michelin</option>
+      <option value="bib">Bib Gourmand</option>
+      <option value="verde">Estrella Verde</option>
+      <option value="repsol">Sol Repsol</option>
+    </select>
+  </label>
+  <label>Precio
+    <select id="fPrecio">
+      <option value="">Todos</option>
+      <option value="1">€ Barato</option>
+      <option value="2">€€ Moderado</option>
+      <option value="3">€€€ Caro</option>
+      <option value="4">€€€€ Muy caro</option>
+    </select>
+  </label>
+  <label>Nota mínima: <span id="vNota">0.0</span>
+    <input type="range" id="fNota" min="0" max="5" step="0.1" value="0">
+  </label>
+  <label>Reseñas mínimas: <span id="vRes">0</span>
+    <input type="range" id="fRes" min="0" max="500" step="10" value="0">
+  </label>
+  <label>Buscar nombre <input type="text" id="fTexto" placeholder="Nombre..."></label>
+</div>
+
+<div id="contador"></div>
+<div id="mapa"></div>
+
+<div class="tabla-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th data-k="nombre">Nombre</th>
+        <th data-k="estrellas">Distinciones</th>
+        <th data-k="cocinas">Cocina</th>
+        <th data-k="barrios">Barrio</th>
+        <th data-k="precio">Precio</th>
+        <th data-k="rating">★</th>
+        <th data-k="resenas">Reseñas</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+
+<footer>Datos: Google Maps, Guía Michelin y Guía Repsol. Actualización semanal automática; las distinciones se revisan una vez al año.</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let datos = [], orden = { k: "rating", asc: false };
+
+const mapa = L.map("mapa").setView([40.4235, -3.69], 12);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap"
+}).addTo(mapa);
+const capa = L.layerGroup().addTo(mapa);
+
+function color(r) {
+  if (r == null) return "#999";
+  if (r >= 4.5) return "#1a9850";
+  if (r >= 4.2) return "#91cf60";
+  if (r >= 3.9) return "#fdae61";
+  return "#d73027";
+}
+
+function tieneDistincion(d) {
+  return !!d.michelin || d.verde || d.repsol > 0;
+}
+
+function insignias(d) {
+  const b = [];
+  if (d.estrellas) b.push("⭐".repeat(d.estrellas));
+  else if (d.michelin) b.push(esc(d.michelin));
+  if (d.verde) b.push("🌿");
+  if (d.repsol) b.push("☀️".repeat(d.repsol));
+  return b.join(" ");
+}
+
+function pasaDist(d, v) {
+  if (!v) return true;
+  if (v === "michelin") return !!d.michelin;
+  if (v === "estrella") return d.estrellas > 0;
+  if (v === "bib") return (d.michelin || "").toLowerCase().includes("bib");
+  if (v === "verde") return d.verde;
+  if (v === "repsol") return d.repsol > 0;
+  return true;
+}
+
+function rellenar(sel, items, todos) {
+  sel.innerHTML = `<option value="">${todos}</option>` +
+    items.map(i => `<option>${esc(i)}</option>`).join("");
+}
+
+function textoCocina(d) {
+  return d.cocinas.length ? d.cocinas.join(", ") : (d.tipo || "—");
+}
+
+function filtrar() {
+  const b = $("fBarrio").value, c = $("fCocina").value, p = $("fPrecio").value;
+  const dist = $("fDist").value;
+  const nota = parseFloat($("fNota").value), res = parseInt($("fRes").value);
+  const t = $("fTexto").value.trim().toLowerCase();
+  $("vNota").textContent = nota.toFixed(1);
+  $("vRes").textContent = res;
+
+  let r = datos.filter(d =>
+    (!b || d.barrios.includes(b)) &&
+    (!c || d.cocinas.includes(c)) &&
+    (!p || d.precio === parseInt(p)) &&
+    pasaDist(d, dist) &&
+    (d.rating ?? 0) >= nota &&
+    (d.resenas ?? 0) >= res &&
+    (!t || d.nombre.toLowerCase().includes(t))
+  );
+
+  const k = orden.k, dir = orden.asc ? 1 : -1;
+  r.sort((x, y) => {
+    let a = x[k], z = y[k];
+    if (Array.isArray(a)) a = a.join(", ");
+    if (Array.isArray(z)) z = z.join(", ");
+    if (a == null) return 1;
+    if (z == null) return -1;
+    return (a > z ? 1 : a < z ? -1 : 0) * dir;
+  });
+  pintar(r);
+}
+
+function pintar(r) {
+  $("contador").textContent = `${r.length} restaurantes`;
+
+  $("tbody").innerHTML = r.slice(0, 500).map(d => `
+    <tr>
+      <td class="wrap"><a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.nombre)}</a></td>
+      <td class="wrap">${insignias(d) || "—"}</td>
+      <td class="wrap">${esc(textoCocina(d))}</td>
+      <td class="wrap">${esc(d.barrios.join(", ") || "—")}</td>
+      <td>${d.precio ? "€".repeat(d.precio) : "—"}</td>
+      <td>${d.rating ?? "—"}</td>
+      <td>${d.resenas ?? 0}</td>
+    </tr>`).join("");
+
+  capa.clearLayers();
+  r.forEach(d => {
+    if (d.lat == null) return;
+    const dist = tieneDistincion(d);
+    L.circleMarker([d.lat, d.lng], {
+      radius: dist ? 9 : 6,
+      color: dist ? "#b8860b" : "#fff",
+      weight: dist ? 3 : 1,
+      fillColor: color(d.rating),
+      fillOpacity: 0.9
+    }).bindPopup(
+      `<b>${esc(d.nombre)}</b><br>${esc(textoCocina(d))}<br>` +
+      (insignias(d) ? `${insignias(d)}<br>` : "") +
+      `★ ${d.rating ?? "—"} (${d.resenas ?? 0}) · ${d.precio ? "€".repeat(d.precio) : "—"}<br>` +
+      `<a href="${esc(d.url)}" target="_blank" rel="noopener">Ver en Google Maps</a>`
+    ).addTo(capa);
+  });
+}
+
+document.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+  const k = th.dataset.k;
+  orden = { k, asc: orden.k === k ? !orden.asc : false };
+  filtrar();
+}));
+["fBarrio", "fCocina", "fDist", "fPrecio", "fNota", "fRes", "fTexto"].forEach(id =>
+  $(id).addEventListener("input", filtrar));
+
+fetch("data/restaurantes.json")
+  .then(r => r.json())
+  .then(j => {
+    datos = j.lugares;
+    rellenar($("fBarrio"), j.barrios, "Todos");
+    rellenar($("fCocina"), j.cocinas, "Todas");
+    $("actualizado").textContent = "Actualizado: " + new Date(j.generado).toLocaleDateString("es-ES");
+    filtrar();
+  })
+  .catch(() => { $("contador").textContent = "No se pudieron cargar los datos."; });
+</script>
+</body>
+</html>
